@@ -20,7 +20,10 @@ import {
   XCircle,
   Check,
   Keyboard,
-  Sparkles
+  Sparkles,
+  BarChart3,
+  Flame,
+  Calendar
 } from 'lucide-react';
 import 'katex/dist/katex.min.css';
 import { InlineMath, BlockMath } from 'react-katex';
@@ -63,6 +66,7 @@ interface HistoryEntry {
   accuracy: number;
   time: number;
   problemTypes: string[];
+  typeResults?: { [type: string]: { correct: number; total: number } };
 }
 
 interface UserStats {
@@ -786,6 +790,365 @@ const ProblemCard = ({
   );
 };
 
+
+// --- Analytics Section Component ---
+
+interface AnalyticsSectionProps {
+  stats: UserStats;
+  formatTime: (seconds: number) => string;
+}
+
+const AnalyticsSection: React.FC<AnalyticsSectionProps> = ({ stats, formatTime }) => {
+  const svgRef = useRef<SVGSVGElement>(null);
+  const problemTypeMap: { [key: string]: string } = {
+    arithmetic: '四則演算',
+    algebra: '一次方程式',
+    simultaneous: '連立方程式',
+    fraction_algebra: '分数・文字式',
+    prime_factorization: '素因数分解',
+    factorization: '因数分解',
+    quadratic: '二次方程式',
+    high_school_entrance: '難関校問題'
+  };
+
+  // A. 連続日数とサマリーカード
+  const getStreakDays = () => {
+    if (stats.history.length === 0) return 0;
+    const today = new Date().toISOString().split('T')[0];
+    const dates = stats.history.map(h => h.date.split('T')[0]);
+    const uniqueDates = Array.from(new Set(dates)).sort().reverse();
+    
+    if (uniqueDates[0] !== today) return 0;
+    
+    let streak = 1;
+    for (let i = 1; i < uniqueDates.length; i++) {
+      const curr = new Date(uniqueDates[i]);
+      const prev = new Date(uniqueDates[i - 1]);
+      const diffDays = Math.floor((prev.getTime() - curr.getTime()) / (1000 * 60 * 60 * 24));
+      if (diffDays === 1) {
+        streak++;
+      } else {
+        break;
+      }
+    }
+    return streak;
+  };
+
+  const getThisWeekStats = () => {
+    const today = new Date();
+    const weekAgo = new Date(today.getTime() - 7 * 24 * 60 * 60 * 1000);
+    const thisWeek = stats.history.filter(h => {
+      const d = new Date(h.date);
+      return d >= weekAgo && d <= today;
+    });
+    
+    return {
+      count: thisWeek.length,
+      avgAccuracy: thisWeek.length > 0 
+        ? Math.round(thisWeek.reduce((sum, h) => sum + h.accuracy, 0) / thisWeek.length)
+        : 0
+    };
+  };
+
+  const streak = getStreakDays();
+  const thisWeek = getThisWeekStats();
+
+  // B. 日別推移グラフ
+  useEffect(() => {
+    if (!svgRef.current || stats.history.length === 0) return;
+
+    const last14Days: { date: string; accuracy: number; time: number; count: number }[] = [];
+    const historyByDate: { [date: string]: { accuracy: number[]; time: number[] } } = {};
+
+    stats.history.forEach(entry => {
+      const date = entry.date.split('T')[0];
+      if (!historyByDate[date]) {
+        historyByDate[date] = { accuracy: [], time: [] };
+      }
+      historyByDate[date].accuracy.push(entry.accuracy);
+      historyByDate[date].time.push(entry.time);
+    });
+
+    const sortedDates = Object.keys(historyByDate).sort();
+    const last14 = sortedDates.slice(Math.max(0, sortedDates.length - 14));
+    
+    last14.forEach(date => {
+      const data = historyByDate[date];
+      last14Days.push({
+        date,
+        accuracy: Math.round(data.accuracy.reduce((a, b) => a + b, 0) / data.accuracy.length),
+        time: Math.round(data.time.reduce((a, b) => a + b, 0) / data.time.length),
+        count: data.accuracy.length
+      });
+    });
+
+    if (last14Days.length === 0) return;
+
+    const margin = { top: 20, right: 40, bottom: 30, left: 60 };
+    const width = 600 - margin.left - margin.right;
+    const height = 280 - margin.top - margin.bottom;
+
+    d3.select(svgRef.current).selectAll("*").remove();
+
+    const svg = d3.select(svgRef.current)
+      .attr('viewBox', `0 0 600 280`)
+      .append('g')
+      .attr('transform', `translate(${margin.left},${margin.top})`);
+
+    const xScale = d3.scaleBand()
+      .domain(last14Days.map(d => d.date))
+      .range([0, width])
+      .padding(0.5);
+
+    const yScaleAccuracy = d3.scaleLinear()
+      .domain([0, 100])
+      .range([height, 0]);
+
+    const yScaleTime = d3.scaleLinear()
+      .domain([0, d3.max(last14Days, d => d.time) as number || 300])
+      .range([height, 0]);
+
+    // Bars for time
+    svg.selectAll('.bar')
+      .data(last14Days)
+      .enter()
+      .append('rect')
+      .attr('class', 'bar')
+      .attr('x', d => xScale(d.date) as number)
+      .attr('y', d => yScaleTime(d.time))
+      .attr('width', xScale.bandwidth())
+      .attr('height', d => height - yScaleTime(d.time))
+      .attr('fill', '#d4d4d8')
+      .attr('opacity', 0.6);
+
+    // Line for accuracy
+    const line = d3.line<typeof last14Days[0]>()
+      .x(d => xScale(d.date)! + xScale.bandwidth() / 2)
+      .y(d => yScaleAccuracy(d.accuracy));
+
+    svg.append('path')
+      .datum(last14Days)
+      .attr('fill', 'none')
+      .attr('stroke', '#10b981')
+      .attr('stroke-width', 3)
+      .attr('d', line);
+
+    svg.selectAll('.dot')
+      .data(last14Days)
+      .enter()
+      .append('circle')
+      .attr('cx', d => xScale(d.date)! + xScale.bandwidth() / 2)
+      .attr('cy', d => yScaleAccuracy(d.accuracy))
+      .attr('r', 5)
+      .attr('fill', '#10b981');
+
+    // X-axis
+    svg.append('g')
+      .attr('transform', `translate(0,${height})`)
+      .call(d3.axisBottom(xScale))
+      .style('font-size', '12px');
+
+    // Y-axis (left - accuracy)
+    svg.append('g')
+      .call(d3.axisLeft(yScaleAccuracy))
+      .style('font-size', '12px');
+
+    // Y-axis label (left)
+    svg.append('text')
+      .attr('transform', 'rotate(-90)')
+      .attr('y', 0 - margin.left)
+      .attr('x', 0 - (height / 2))
+      .attr('dy', '1em')
+      .style('text-anchor', 'middle')
+      .style('font-size', '12px')
+      .style('fill', '#10b981')
+      .text('正答率(%)');
+
+    // Y-axis (right - time)
+    svg.append('g')
+      .attr('transform', `translate(${width},0)`)
+      .call(d3.axisRight(yScaleTime))
+      .style('font-size', '12px');
+
+    // Y-axis label (right)
+    svg.append('text')
+      .attr('transform', 'rotate(90)')
+      .attr('y', 0 - width - margin.right)
+      .attr('x', height / 2)
+      .attr('dy', '1em')
+      .style('text-anchor', 'middle')
+      .style('font-size', '12px')
+      .style('fill', '#d4d4d8')
+      .text('平均タイム(秒)');
+  }, [stats.history]);
+
+  // C. レベル到達履歴
+  const getLevelHistory = () => {
+    const history: { date: string; before: string; after: string; change: 'up' | 'down' | 'same' }[] = [];
+    
+    for (let i = 1; i < stats.history.length; i++) {
+      const prev = stats.history[i - 1];
+      const curr = stats.history[i];
+      
+      if (prev.level !== curr.level || prev.subLevel !== curr.subLevel) {
+        const change = (curr.level > prev.level || (curr.level === prev.level && curr.subLevel > prev.subLevel)) ? 'up' : 'down';
+        history.push({
+          date: curr.date.split('T')[0],
+          before: `Lv ${prev.level}-${prev.subLevel}`,
+          after: `Lv ${curr.level}-${curr.subLevel}`,
+          change
+        });
+      }
+    }
+    
+    return history.slice(-10).reverse();
+  };
+
+  const levelHistory = getLevelHistory();
+
+  // D. 苦手分野の傾向
+  const getWeakAreas = () => {
+    const typeStats: { type: string; correct: number; total: number }[] = [];
+    
+    stats.history.forEach(entry => {
+      if (entry.typeResults) {
+        Object.entries(entry.typeResults).forEach(([type, result]) => {
+          const existing = typeStats.find(t => t.type === type);
+          if (existing) {
+            existing.correct += result.correct;
+            existing.total += result.total;
+          } else {
+            typeStats.push({ type, correct: result.correct, total: result.total });
+          }
+        });
+      }
+    });
+
+    return typeStats
+      .map(t => ({
+        ...t,
+        accuracy: t.total > 0 ? Math.round((t.correct / t.total) * 100) : 0,
+        label: problemTypeMap[t.type] || t.type
+      }))
+      .sort((a, b) => a.accuracy - b.accuracy)
+      .slice(0, 8);
+  };
+
+  const weakAreas = getWeakAreas();
+
+  if (stats.history.length === 0) {
+    return (
+      <section className="mt-12 p-8 bg-white border-2 border-zinc-200 rounded-3xl shadow-sm">
+        <div className="flex items-center gap-3 mb-6">
+          <div className="w-12 h-12 rounded-2xl bg-zinc-900 text-white flex items-center justify-center">
+            <BarChart3 size={24} />
+          </div>
+          <div>
+            <h2 className="text-xl font-bold tracking-tight">分析レポート</h2>
+            <p className="text-zinc-400 text-sm">ドリル完了により自動で更新されます</p>
+          </div>
+        </div>
+        <div className="text-center py-12">
+          <p className="text-zinc-400">ドリルを完了すると分析レポートが表示されます</p>
+        </div>
+      </section>
+    );
+  }
+
+  return (
+    <section className="mt-12 p-8 bg-white border-2 border-zinc-200 rounded-3xl shadow-sm">
+      <div className="flex items-center gap-3 mb-8">
+        <div className="w-12 h-12 rounded-2xl bg-zinc-900 text-white flex items-center justify-center">
+          <BarChart3 size={24} />
+        </div>
+        <div>
+          <h2 className="text-xl font-bold tracking-tight">分析レポート</h2>
+          <p className="text-zinc-400 text-sm">学習進捗の分析とアドバイス</p>
+        </div>
+      </div>
+
+      {/* Summary Cards */}
+      <div className="grid grid-cols-1 md:grid-cols-3 gap-4 mb-8">
+        <div className="p-6 bg-gradient-to-br from-amber-50 to-orange-50 border border-amber-200 rounded-2xl">
+          <div className="flex items-center gap-3 mb-2">
+            <Flame size={24} className="text-amber-600" />
+            <span className="text-sm font-bold text-zinc-600">連続日数</span>
+          </div>
+          <p className="text-3xl font-bold text-amber-700">{streak}日</p>
+        </div>
+        <div className="p-6 bg-gradient-to-br from-blue-50 to-cyan-50 border border-blue-200 rounded-2xl">
+          <div className="flex items-center gap-3 mb-2">
+            <Calendar size={24} className="text-blue-600" />
+            <span className="text-sm font-bold text-zinc-600">今週のドリル</span>
+          </div>
+          <p className="text-3xl font-bold text-blue-700">{thisWeek.count}回</p>
+        </div>
+        <div className="p-6 bg-gradient-to-br from-emerald-50 to-green-50 border border-emerald-200 rounded-2xl">
+          <div className="flex items-center gap-3 mb-2">
+            <CheckCircle2 size={24} className="text-emerald-600" />
+            <span className="text-sm font-bold text-zinc-600">今週の平均</span>
+          </div>
+          <p className="text-3xl font-bold text-emerald-700">{thisWeek.avgAccuracy}%</p>
+        </div>
+      </div>
+
+      {/* Daily Trend Chart */}
+      <div className="mb-8">
+        <h3 className="font-bold text-lg mb-4 text-zinc-900">直近14日の推移</h3>
+        <svg ref={svgRef} className="w-full border border-zinc-200 rounded-2xl bg-white"></svg>
+      </div>
+
+      {/* Level History */}
+      {levelHistory.length > 0 && (
+        <div className="mb-8">
+          <h3 className="font-bold text-lg mb-4 text-zinc-900">レベル到達履歴</h3>
+          <div className="space-y-3">
+            {levelHistory.map((item, idx) => (
+              <div key={idx} className="flex items-center gap-4 p-4 bg-zinc-50 rounded-2xl border border-zinc-200">
+                <span className="text-xs text-zinc-500 font-mono">{item.date}</span>
+                <span className="text-sm font-bold text-zinc-700">{item.before}</span>
+                <span className={`text-lg font-bold ${item.change === 'up' ? 'text-emerald-600' : 'text-rose-600'}`}>
+                  {item.change === 'up' ? '↑' : '↓'}
+                </span>
+                <span className="text-sm font-bold text-zinc-700">{item.after}</span>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {/* Weak Areas */}
+      {weakAreas.length > 0 && (
+        <div>
+          <h3 className="font-bold text-lg mb-4 text-zinc-900">苦手分野の傾向</h3>
+          <div className="space-y-3">
+            {weakAreas.map((area, idx) => (
+              <div key={idx} className="space-y-1">
+                <div className="flex justify-between items-center text-sm">
+                  <span className="font-semibold text-zinc-700">{area.label}</span>
+                  <span className={`font-bold ${area.accuracy >= 80 ? 'text-emerald-600' : area.accuracy >= 60 ? 'text-amber-600' : 'text-rose-600'}`}>
+                    {area.accuracy}%
+                  </span>
+                </div>
+                <div className="w-full bg-zinc-200 rounded-full h-2">
+                  <div
+                    className={`h-2 rounded-full transition-all ${
+                      area.accuracy >= 80 ? 'bg-emerald-600' : area.accuracy >= 60 ? 'bg-amber-600' : 'bg-rose-600'
+                    }`}
+                    style={{ width: `${area.accuracy}%` }}
+                  ></div>
+                </div>
+                <p className="text-xs text-zinc-500">{area.correct}/{area.total}問正解</p>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+    </section>
+  );
+};
+
+
 export default function App() {
   const [stats, setStats] = useState<UserStats>(() => {
     const saved = localStorage.getItem('math_drill_stats_v2');
@@ -967,9 +1330,22 @@ export default function App() {
           subLevel: stats.subLevel,
           accuracy,
           time: elapsed,
-          problemTypes: Array.from(new Set(problems.map(p => p.type)))
+          problemTypes: Array.from(new Set(problems.map(p => p.type))),
+          typeResults: (() => {
+            const typeResults: { [type: string]: { correct: number; total: number } } = {};
+            checkedProblems.forEach(p => {
+              if (!typeResults[p.type]) {
+                typeResults[p.type] = { correct: 0, total: 0 };
+              }
+              typeResults[p.type].total++;
+              if (p.userCorrect) {
+                typeResults[p.type].correct++;
+              }
+            });
+            return typeResults;
+          })()
         }
-      ].slice(-50)
+      ].slice(-100)
     };
     setStats(newStats);
     setLastLevelChange(levelChange);
@@ -1164,6 +1540,8 @@ export default function App() {
             </div>
           )}
         </>
+
+        <AnalyticsSection stats={stats} formatTime={formatTime} />
 
         {/* Calculation Strategy Guide */}
         <section className="mt-12 p-8 bg-white border-2 border-zinc-200 rounded-3xl shadow-sm">
