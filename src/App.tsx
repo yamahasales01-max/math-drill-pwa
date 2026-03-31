@@ -76,12 +76,12 @@ interface UserStats {
 
 // --- Constants ---
 
-const PROBLEMS_COUNT = 8;
 const LEVEL_NAMES = ["基礎計算 (四則演算)", "標準レベル (一次方程式)", "難関校対策 (連立・分数)", "発展・中3内容 (因数分解・二次方程式)", "最難関校突破 (お茶の水・湘南等)"];
+const LEVEL_PROBLEMS_COUNT = [20, 15, 10, 8, 6]; // レベル別問題数
+const LEVEL_TIME_LIMIT     = [300, 360, 420, 480, 480]; // レベル別制限時間(秒)
 const SUB_LEVEL_MAX = 10;
-const ACCURACY_UP_THRESHOLD = 90; // 90% accuracy to sub-level up
-const ACCURACY_DOWN_THRESHOLD = 70; // Below 70% accuracy to sub-level down
-const TIME_UP_THRESHOLD = 480; // 8 minutes for 8 questions
+const ACCURACY_UP_THRESHOLD = 90;
+const ACCURACY_DOWN_THRESHOLD = 70;
 
 // --- Utility Functions ---
 
@@ -824,7 +824,8 @@ export default function App() {
 
     setTimeout(() => {
       const newProblems: Problem[] = [];
-      for (let i = 0; i < PROBLEMS_COUNT; i++) {
+      const problemsCount = LEVEL_PROBLEMS_COUNT[stats.level - 1];
+      for (let i = 0; i < problemsCount; i++) {
         if (stats.level === 1) {
           newProblems.push(generateArithmetic(`p-${i}-${Date.now()}`, stats.subLevel));
         } else if (stats.level === 2) {
@@ -919,13 +920,15 @@ export default function App() {
     setIsFinished(true);
 
     const correctCount = checkedProblems.filter(p => p.userCorrect).length;
-    const accuracy = Math.round((correctCount / PROBLEMS_COUNT) * 100);
+    const problemsCount = LEVEL_PROBLEMS_COUNT[stats.level - 1];
+    const timeLimit = LEVEL_TIME_LIMIT[stats.level - 1];
+    const accuracy = Math.round((correctCount / problemsCount) * 100);
 
     let nextLevel = stats.level;
     let nextSubLevel = stats.subLevel;
     let levelChange: 'up' | 'down' | 'stay' = 'stay';
 
-    if (accuracy >= ACCURACY_UP_THRESHOLD && elapsed <= TIME_UP_THRESHOLD) {
+    if (accuracy >= ACCURACY_UP_THRESHOLD && elapsed <= timeLimit) {
       levelChange = 'up';
       nextSubLevel++;
       if (nextSubLevel > SUB_LEVEL_MAX) {
@@ -1021,7 +1024,7 @@ export default function App() {
                 </div>
                 <div className="flex items-center gap-1.5">
                   <Target size={16} />
-                  <span>{problems.filter(p => (p.userInputs.val || p.userInputs.x || p.userInputs.y)).length}/{PROBLEMS_COUNT}</span>
+                  <span>{problems.filter(p => (p.userInputs.val || p.userInputs.x || p.userInputs.y)).length}/{LEVEL_PROBLEMS_COUNT[stats.level - 1]}</span>
                 </div>
               </div>
 
@@ -1269,7 +1272,7 @@ export default function App() {
             <span>分数回答例: 5/3 | 文字式回答例: 2x+3y/6</span>
           </div>
           <p className="text-zinc-400 text-[10px] max-w-md mx-auto">
-            レベルアップ条件: 正答率{ACCURACY_UP_THRESHOLD}%以上、かつ{Math.floor(TIME_UP_THRESHOLD/60)}分以内での完了。
+            レベルアップ条件: 正答率{ACCURACY_UP_THRESHOLD}%以上、かつ{Math.floor(LEVEL_TIME_LIMIT[stats.level - 1]/60)}分以内での完了。
             日々の積み重ねが、難関校合格への最短ルートです。
           </p>
         </footer>
